@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connekt.social; object-src 'none';">
+    <title>Vanilla Widget Demo - Connekt Auth</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: #0a0c10;
+            color: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            text-align: center;
+        }
+
+        h1 {
+            margin-bottom: 0.5rem;
+        }
+
+        p {
+            color: #9da3ad;
+            margin-bottom: 2rem;
+            max-width: 500px;
+        }
+
+        .dashboard {
+            margin-top: 2rem;
+            padding: 2rem;
+            background: #1c212b;
+            border-radius: 12px;
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+            opacity: 0;
+            transition: opacity 0.5s ease;
+        }
+
+        #avatar-preview {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            border: 2px solid #6366f1;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>Vanilla Widget Authentication</h1>
+    <p>Zero frontend frameworks. A pure HTML index file leveraging the power of the Connekt JS Widget and a tiny Node
+        backend to finish the token exchange.</p>
+
+    <!-- We wrap the button cleanly -->
+    <div id="widget-container">
+        <div data-connekt-client-id="ck_your_client_id_here" 
+             data-connekt-scopes="profile.read posts.read"
+             data-connekt-redirect-uri="http://localhost:8080/" 
+             data-connekt-theme="dark"
+             data-connekt-mode="redirect"> <!-- Using Redirect mode prevents all Popup/CSP issues! -->
+        </div>
+    </div>
+
+    <!-- UI feedback dashboard -->
+    <div id="auth-dashboard" class="dashboard">
+        <img id="avatar-preview" src="" alt="Avatar" style="display: none;" />
+        <div style="text-align: left;">
+            <strong style="display: block; font-size: 1.25rem;" id="user-name"></strong>
+            <span id="user-handle" style="color: #6366f1;"></span>
+        </div>
+    </div>
+
+    <script>
+        // 3. Listen for the native ckt:success event FIRST to catch instant fired events!
+        document.addEventListener('ckt:success', async (e) => {
+            const { code, state, verifier } = e.detail;
+
+            console.log('Got code and verifier from Widget!', code.substring(0, 10) + '...', verifier.substring(0, 5) + '...');
+
+            try {
+                // Pass everything to the exact tiny Express server running in the background securely!
+                const res = await fetch('/auth/connekt/callback', {
+                    method: 'POST',
+                    body: JSON.stringify({ code, state, verifier }),
+                    headers: { 'Content-Type': 'application/json' }
+                });
+
+                if (!res.ok) throw new Error(await res.text());
+
+                const data = await res.json();
+
+                // Show standard dashboard!
+                document.getElementById('widget-container').style.display = 'none';
+                
+                // Clean the URL bar so it looks professional
+                window.history.replaceState({}, document.title, window.location.pathname);
+
+                document.getElementById('auth-dashboard').style.opacity = '1';
+                document.getElementById('user-name').innerText = data.user.name;
+                document.getElementById('user-handle').innerText = '@' + data.user.username;
+
+                if (data.user.avatar_url) {
+                    document.getElementById('avatar-preview').src = data.user.avatar_url;
+                    document.getElementById('avatar-preview').style.display = 'block';
+                }
+            } catch (err) {
+                console.error("Backend validation failed!", err);
+                alert("Auth failed: " + err.message);
+            }
+        });
+
+        document.addEventListener('ckt:error', (e) => {
+            console.error('Widget threw an error:', e.detail.error);
+        });
+    </script>
+    
+    <!-- Include the JS Widget library AFTER the listener -->
+    <script src="https://connekt.social/static/js/connekt-oauth.js"></script>
+
+    <script>
+        // 4. CRITICAL FIX: If using Redirect Mode, the widget doesn't auto-consume the URL.
+        // We must manually instruct the widget to parse the URL and retrieve its tokens!
+        if (window.location.search.includes('code=')) {
+            // Placed after the script loads so window.ConnektOAuth exists
+            const authData = window.ConnektOAuth.handleCallback();
+            
+            if (authData && authData.code) {
+                // Fire the success event manually to trigger our dashboard listener above!
+                document.dispatchEvent(new CustomEvent('ckt:success', { detail: authData }));
+            }
+        }
+    </script>
+</body>
+</html>
